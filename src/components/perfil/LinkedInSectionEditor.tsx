@@ -1,422 +1,472 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Linkedin,
-  Plus,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
-  Link as LinkIcon,
-  Check,
   ShieldCheck,
+  RefreshCw,
+  Copy,
+  Check,
+  KeyRound,
+  Mail,
+  UserCheck,
+  Image as ImageIcon,
 } from 'lucide-react';
-import { CittMemberProfile, LinkedInFeaturedPost } from '@/types/citt';
-import { LinkedInPostCard } from './LinkedInPostCard';
+import { CittMemberProfile } from '@/types/citt';
+import {
+  LINKEDIN_ERROR_MESSAGES,
+  LinkedInOAuthPayload,
+} from '@/lib/linkedin';
 
 interface LinkedInSectionEditorProps {
   profile: CittMemberProfile;
-  onChange: (updated: Partial<CittMemberProfile>) => void;
-  onSaveInstant?: (updated: Partial<CittMemberProfile>) => void;
+  onSaveInstant: (updated: Partial<CittMemberProfile>) => void;
+}
+
+interface LinkedInConfigStatus {
+  configured: boolean;
+  redirectUri: string;
+  mode: 'oidc' | 'verified';
+  scopes: string[];
 }
 
 export function LinkedInSectionEditor({
   profile,
-  onChange,
   onSaveInstant,
 }: LinkedInSectionEditorProps) {
-  // New Post Form State
-  const [newPostUrl, setNewPostUrl] = useState('');
-  const [newPostTitle, setNewPostTitle] = useState('');
-  const [newPostSummary, setNewPostSummary] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [justSavedNotice, setJustSavedNotice] = useState<string | null>(null);
+  const [configStatus, setConfigStatus] = useState<LinkedInConfigStatus | null>(null);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
 
-  const posts = profile.linkedinPosts || [];
+  const callbackProcessedRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSaveInstantRef = useRef(onSaveInstant);
+  const profileRef = useRef(profile);
+
+  useEffect(() => {
+    onSaveInstantRef.current = onSaveInstant;
+    profileRef.current = profile;
+  }, [onSaveInstant, profile]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const showInstantNotification = (msg: string) => {
     setJustSavedNotice(msg);
-    setTimeout(() => setJustSavedNotice(null), 3500);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setJustSavedNotice(null), 4500);
   };
 
-  const extractLinkedInHandle = (url?: string): string => {
-    if (!url) return profile.username;
-    const clean = url.trim().replace(/\/+$/, '');
-    const parts = clean.split('/');
-    const last = parts[parts.length - 1];
-    return last ? last.replace(/^in-/, '') : profile.username;
-  };
+  // 1. Verificar estado de configuración OAuth en el servidor (sin exponer secretos)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/linkedin/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LinkedInConfigStatus | null) => {
+        if (active && data) setConfigStatus(data);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleConnectLinkedIn = () => {
-    setIsConnecting(true);
+  // 2. Procesar retorno real desde /api/linkedin/callback vía endpoint HttpOnly firmado
+  useEffect(() => {
+    if (typeof window === 'undefined' || callbackProcessedRef.current) return;
+    if (profile.id === 'guest') return;
 
-    // Si no tiene URL de linkedin configurada, generar una URL estándar basada en su username
-    const currentUrl = profile.linkedinUrl?.trim();
-    const finalUrl =
-      currentUrl && currentUrl.includes('linkedin.com')
-        ? currentUrl.startsWith('http')
-          ? currentUrl
-          : `https://${currentUrl}`
-        : `https://www.linkedin.com/in/${profile.username}`;
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('linkedin_connected');
+    const errorCode = params.get('linkedin_error');
 
-    const handle = extractLinkedInHandle(finalUrl);
-    const headline =
-      profile.linkedinHeadline?.trim() ||
-      `${profile.careerTitle || 'Innovador'} | Duoc UC | CITT`;
-    const avatar =
-      profile.linkedinAvatarUrl ||
-      profile.avatarUrl ||
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
-
-    const patch: Partial<CittMemberProfile> = {
-      linkedinUrl: finalUrl,
-      linkedinId: `urn:li:person:${handle}`,
-      linkedinHeadline: headline,
-      linkedinVerified: true,
-      linkedinAvatarUrl: avatar,
+    const cleanUrlParams = () => {
+      params.delete('linkedin_connected');
+      params.delete('linkedin_error');
+      params.delete('linkedin_error_desc');
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
     };
 
-    setTimeout(() => {
-      onChange(patch);
-      onSaveInstant?.(patch);
-      setIsConnecting(false);
-      showInstantNotification('¡Perfil de LinkedIn vinculado y guardado exitosamente!');
-    }, 400);
+    if (errorCode) {
+      callbackProcessedRef.current = true;
+      setOauthError(
+        LINKEDIN_ERROR_MESSAGES[errorCode] ||
+          'No se pudo completar la autorización con LinkedIn. Intenta nuevamente.'
+      );
+      cleanUrlParams();
+      return;
+    }
+
+    if (connected === '1') {
+      callbackProcessedRef.current = true;
+      cleanUrlParams();
+
+      fetch('/api/linkedin/result', { cache: 'no-store' })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; payload?: LinkedInOAuthPayload; error?: string }
+            | null;
+
+          if (!res.ok || !data?.ok || !data.payload) {
+            setOauthError(LINKEDIN_ERROR_MESSAGES.invalid_result);
+            return;
+          }
+
+          const payload = data.payload;
+          const current = profileRef.current;
+          const realPicture = payload.picture?.trim();
+          const realName =
+            payload.name?.trim() ||
+            [payload.givenName, payload.familyName].filter(Boolean).join(' ').trim() ||
+            undefined;
+          const realEmail = payload.email?.trim() || undefined;
+          const emailVerified = Boolean(payload.emailVerified);
+
+          const patch: Partial<CittMemberProfile> = {
+            linkedinId: `urn:li:person:${payload.sub}`,
+            linkedinVerified: true,
+            linkedinName: realName,
+            linkedinEmail: realEmail,
+            linkedinEmailVerified: emailVerified,
+            ...(realName ? { fullName: realName } : {}),
+            ...(realPicture
+              ? {
+                  linkedinAvatarUrl: realPicture,
+                  linkedinSyncAvatar: true,
+                  avatarUrl: realPicture,
+                }
+              : {}),
+            ...(payload.profileUrl ? { linkedinUrl: payload.profileUrl } : {}),
+          };
+
+          onSaveInstantRef.current(patch);
+
+          const emailLabel = realEmail
+            ? emailVerified
+              ? 'correo verificado'
+              : 'correo'
+            : null;
+          const syncedParts = [
+            realPicture ? 'foto' : null,
+            realName ? 'nombre' : null,
+            emailLabel,
+          ].filter(Boolean);
+
+          showInstantNotification(
+            `¡Cuenta de LinkedIn conectada como ${realName || current.fullName}!${
+              syncedParts.length > 0 ? ` (${syncedParts.join(', ')} sincronizados).` : ''
+            }`
+          );
+        })
+        .catch(() => {
+          setOauthError(LINKEDIN_ERROR_MESSAGES.network_error);
+        });
+    }
+  }, [profile.id]);
+
+  const handleConnectLinkedIn = () => {
+    setOauthError(null);
+    setIsConnecting(true);
+    const encodedReturn = encodeURIComponent('/mi-perfil?tab=editar');
+    window.location.href = `/api/linkedin/connect?returnTo=${encodedReturn}`;
   };
 
   const handleDisconnectLinkedIn = () => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        '¿Deseas desvincular tu cuenta de LinkedIn de tu perfil CITT Connect?'
+      )
+    ) {
+      return;
+    }
+
+    const shouldClearAvatar =
+      Boolean(profile.linkedinAvatarUrl) &&
+      profile.avatarUrl === profile.linkedinAvatarUrl;
+
     const patch: Partial<CittMemberProfile> = {
       linkedinVerified: false,
       linkedinId: undefined,
+      linkedinName: undefined,
+      linkedinEmail: undefined,
+      linkedinEmailVerified: false,
+      linkedinAvatarUrl: undefined,
+      linkedinHeadline: undefined,
+      linkedinSyncAvatar: false,
+      ...(shouldClearAvatar ? { avatarUrl: undefined } : {}),
     };
-    onChange(patch);
-    onSaveInstant?.(patch);
-    showInstantNotification('Vinculación de LinkedIn desactivada y guardada.');
+    onSaveInstant(patch);
+    showInstantNotification('Cuenta de LinkedIn desvinculada correctamente.');
   };
 
   const handleToggleSyncAvatar = () => {
+    if (!profile.linkedinAvatarUrl) return;
     const nextSync = !profile.linkedinSyncAvatar;
-    const targetAvatar = nextSync
-      ? profile.linkedinAvatarUrl || profile.avatarUrl
-      : profile.avatarUrl;
+    const shouldClearAvatar =
+      !nextSync && profile.avatarUrl === profile.linkedinAvatarUrl;
 
     const patch: Partial<CittMemberProfile> = {
       linkedinSyncAvatar: nextSync,
-      avatarUrl: targetAvatar,
+      ...(nextSync
+        ? { avatarUrl: profile.linkedinAvatarUrl }
+        : shouldClearAvatar
+        ? { avatarUrl: undefined }
+        : {}),
     };
-    onChange(patch);
-    onSaveInstant?.(patch);
+    onSaveInstant(patch);
     showInstantNotification(
       nextSync
-        ? 'Fotografía de LinkedIn sincronizada con tu credencial.'
-        : 'Sincronización de fotografía desactivada.'
+        ? 'Foto oficial de LinkedIn aplicada a tu credencial CITT.'
+        : 'Foto de LinkedIn retirada de tu credencial CITT.'
     );
   };
 
-  const handleAddPost = (e?: React.FormEvent | React.MouseEvent) => {
-    if (e) e.preventDefault();
-    if (!newPostUrl.trim()) {
-      setFormError('Ingresa el enlace de la publicación en LinkedIn.');
-      return;
-    }
-
-    if (!newPostUrl.includes('linkedin.com')) {
-      setFormError('La URL debe pertenecer al dominio linkedin.com.');
-      return;
-    }
-
-    const newPost: LinkedInFeaturedPost = {
-      id: `li-post-${Date.now()}`,
-      url: newPostUrl.trim().startsWith('http')
-        ? newPostUrl.trim()
-        : `https://${newPostUrl.trim()}`,
-      title: newPostTitle.trim() || 'Logro o publicación profesional en LinkedIn',
-      summary: newPostSummary.trim() || undefined,
-      publishedAt: new Date().toLocaleDateString('es-CL', {
-        month: 'short',
-        year: 'numeric',
-      }),
-      authorName: profile.fullName,
-    };
-
-    const updated = [...posts, newPost];
-    onChange({ linkedinPosts: updated });
-    onSaveInstant?.({ linkedinPosts: updated });
-
-    setNewPostUrl('');
-    setNewPostTitle('');
-    setNewPostSummary('');
-    setFormError(null);
-    showInstantNotification('Publicación agregada y guardada en tu perfil.');
+  const handleApplyLinkedInName = () => {
+    if (!profile.linkedinName) return;
+    onSaveInstant({ fullName: profile.linkedinName });
+    showInstantNotification('Nombre oficial de LinkedIn aplicado a tu credencial CITT.');
   };
 
-  const handleDeletePost = (id: string) => {
-    const updated = posts.filter((p) => p.id !== id);
-    onChange({ linkedinPosts: updated });
-    onSaveInstant?.({ linkedinPosts: updated });
-    showInstantNotification('Publicación eliminada correctamente.');
+  const handleCopyRedirectUri = () => {
+    if (!configStatus?.redirectUri) return;
+    navigator.clipboard.writeText(configStatus.redirectUri);
+    setCopiedRedirect(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedRedirect(false), 2000);
   };
+
+  const isOAuthConfigured = configStatus?.configured ?? false;
+  const isDevEnv = process.env.NODE_ENV !== 'production';
 
   return (
-    <div className="space-y-6 rounded-3xl border border-theme bg-theme-surface p-6 shadow-theme-card">
-      {/* Feedback Toast de Guardado Instantáneo */}
+    <div className="space-y-4 border-t border-theme pt-5">
+      {/* Feedback Toast */}
       {justSavedNotice && (
-        <div className="flex items-center gap-2 rounded-2xl bg-emerald-500/15 p-3.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 animate-in fade-in duration-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-start gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/15 p-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-400"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{justSavedNotice}</span>
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0A66C2] text-white shadow-md">
-            <Linkedin className="h-6 w-6" />
-          </div>
-          <div>
-            <h3 className="text-base font-black text-theme-primary flex items-center gap-2">
-              Integración con LinkedIn
-              {profile.linkedinVerified && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-500">
-                  <ShieldCheck className="h-3 w-3" />
-                  Conectado y Verificado
-                </span>
-              )}
-            </h3>
-            <p className="text-xs text-theme-secondary">
-              Vincula tu perfil profesional de LinkedIn para exhibir tus publicaciones, validar tu identidad y sincronizar tu foto.
-            </p>
-          </div>
-        </div>
-
-        {/* Action Button */}
-        {!profile.linkedinVerified ? (
-          <button
-            type="button"
-            onClick={handleConnectLinkedIn}
-            disabled={isConnecting}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 py-2.5 text-xs font-bold text-white transition-all hover:bg-[#004182] active:scale-95 disabled:opacity-50"
-          >
-            <Linkedin className="h-4 w-4" />
-            <span>{isConnecting ? 'Guardando...' : 'Vincular y Verificar LinkedIn'}</span>
-          </button>
-        ) : (
-          <div className="flex items-center gap-2">
-            {profile.linkedinUrl && (
-              <a
-                href={
-                  profile.linkedinUrl.startsWith('http')
-                    ? profile.linkedinUrl
-                    : `https://${profile.linkedinUrl}`
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-theme bg-theme-elevated px-3 py-1.5 text-xs font-bold text-[#0A66C2] hover:border-[#0A66C2]"
-              >
-                <span>Ver en LinkedIn</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={handleDisconnectLinkedIn}
-              className="rounded-xl px-3 py-1.5 text-xs font-bold text-zinc-400 hover:text-red-500 transition-colors"
-            >
-              Desvincular
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Inputs: URL & Titular */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2 border-t border-[var(--citt-border)]">
-        <div>
-          <label className="block text-xs font-bold text-theme-primary mb-1">
-            Enlace a tu Perfil de LinkedIn
-          </label>
-          <div className="relative">
-            <LinkIcon className="absolute left-3.5 top-3 h-4 w-4 text-theme-secondary" />
-            <input
-              type="url"
-              value={profile.linkedinUrl || ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                onChange({ linkedinUrl: val });
-              }}
-              onBlur={() => {
-                if (profile.linkedinUrl) {
-                  onSaveInstant?.({ linkedinUrl: profile.linkedinUrl });
-                }
-              }}
-              placeholder="https://www.linkedin.com/in/tu-nombre"
-              className="w-full rounded-xl border border-theme bg-theme-elevated py-2.5 pl-10 pr-3 text-xs text-theme-primary placeholder-zinc-500 focus:border-[#0A66C2] focus:outline-none"
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-theme-secondary">
-            Pega tu URL pública para que otros miembros y empresas puedan contactarte.
-          </p>
-        </div>
-
-        <div>
-          <label className="block text-xs font-bold text-theme-primary mb-1">
-            Titular Profesional en LinkedIn
-          </label>
-          <input
-            type="text"
-            value={profile.linkedinHeadline || ''}
-            onChange={(e) => onChange({ linkedinHeadline: e.target.value })}
-            onBlur={() => {
-              if (profile.linkedinHeadline) {
-                onSaveInstant?.({ linkedinHeadline: profile.linkedinHeadline });
-              }
-            }}
-            placeholder="Ej: Estudiante Informática | Innovador CITT Duoc UC"
-            className="w-full rounded-xl border border-theme bg-theme-elevated py-2.5 px-3 text-xs text-theme-primary placeholder-zinc-500 focus:border-[#0A66C2] focus:outline-none"
-          />
-          <p className="mt-1 text-[11px] text-theme-secondary">
-            Se muestra debajo de tu nombre en tu perfil público de CITT Connect.
-          </p>
-        </div>
-      </div>
-
-      {/* Sincronización de Avatar */}
-      {profile.linkedinAvatarUrl && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[var(--citt-border)] bg-theme-subtle p-3.5">
-          <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={profile.linkedinAvatarUrl}
-              alt="Avatar de LinkedIn"
-              className="h-10 w-10 rounded-full object-cover border-2 border-[#0A66C2]"
-            />
-            <div>
-              <p className="text-xs font-bold text-theme-primary">Foto de Perfil de LinkedIn</p>
-              <p className="text-[11px] text-theme-secondary">
-                ¿Deseas usar automáticamente esta fotografía en tu credencial CITT Connect?
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleToggleSyncAvatar}
-            className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
-              profile.linkedinSyncAvatar
-                ? 'bg-emerald-500 text-white'
-                : 'bg-theme-elevated border border-theme text-theme-primary hover:border-[#0A66C2]'
-            }`}
-          >
-            {profile.linkedinSyncAvatar ? '✓ Foto Sincronizada' : 'Usar esta foto'}
-          </button>
+      {/* Error OAuth */}
+      {oauthError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs font-medium text-red-700 dark:text-red-400"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{oauthError}</span>
         </div>
       )}
 
-      {/* Sección: Publicaciones y Actividades Destacadas */}
-      <div className="pt-4 border-t border-[var(--citt-border)]">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h4 className="text-sm font-bold text-theme-primary flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-[#FFB800]" />
-              Publicaciones y Logros Destacados en LinkedIn
-            </h4>
-            <p className="text-xs text-theme-secondary">
-              Agrega los enlaces a tus posts más representativos en LinkedIn para mostrarlos en tu perfil público de CITT Connect.
-            </p>
-          </div>
-          <span className="text-xs font-bold text-theme-secondary">
-            {posts.length} {posts.length === 1 ? 'publicación' : 'publicaciones'}
-          </span>
-        </div>
-
-        {/* Formulario Agregar Publicación */}
-        <div className="space-y-3 rounded-2xl border border-[var(--citt-border)] bg-theme-elevated p-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-[11px] font-bold text-theme-secondary mb-1">
-                Enlace a la Publicación de LinkedIn *
-              </label>
-              <input
-                type="url"
-                value={newPostUrl}
-                onChange={(e) => {
-                  setNewPostUrl(e.target.value);
-                  setFormError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddPost();
-                  }
-                }}
-                placeholder="https://www.linkedin.com/posts/..."
-                className="w-full rounded-xl border border-theme bg-theme-surface py-2 px-3 text-xs text-theme-primary placeholder-zinc-500 focus:border-[#0A66C2] focus:outline-none"
-              />
+      {/* Tarjeta integrada sin sombra duplicada */}
+      <div className="space-y-4 rounded-2xl border border-theme bg-theme-subtle p-4 sm:p-5">
+        {/* Cabecera Principal */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3 sm:items-center">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0A66C2] text-white shadow-sm">
+              <Linkedin className="h-5 w-5" aria-hidden="true" />
             </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-theme-secondary mb-1">
-                Título o Tema del Post
-              </label>
-              <input
-                type="text"
-                value={newPostTitle}
-                onChange={(e) => setNewPostTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddPost();
-                  }
-                }}
-                placeholder="Ej: Presentación de proyecto en CITT Duoc UC"
-                className="w-full rounded-xl border border-theme bg-theme-surface py-2 px-3 text-xs text-theme-primary placeholder-zinc-500 focus:border-[#0A66C2] focus:outline-none"
-              />
+            <div className="min-w-0">
+              <h3 className="flex flex-wrap items-center gap-2 text-sm font-black text-theme-primary">
+                <span>Cuenta de LinkedIn</span>
+                {profile.linkedinVerified && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    Conectada
+                  </span>
+                )}
+              </h3>
+              <p className="mt-0.5 text-xs text-theme-secondary">
+                Conecta tu cuenta de LinkedIn para sincronizar automáticamente tu foto real, nombre completo y correo verificado.
+              </p>
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-theme-secondary mb-1">
-              Breve Resumen o Fragmento (opcional)
-            </label>
-            <textarea
-              rows={2}
-              value={newPostSummary}
-              onChange={(e) => setNewPostSummary(e.target.value)}
-              placeholder="Ej: Comparto el desarrollo de nuestra plataforma IoT para monitoreo de sensores..."
-              className="w-full rounded-xl border border-theme bg-theme-surface py-2 px-3 text-xs text-theme-primary placeholder-zinc-500 focus:border-[#0A66C2] focus:outline-none resize-none"
-            />
-          </div>
-
-          {formError && (
-            <div className="flex items-center gap-1.5 text-xs text-red-500">
-              <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
-              <span>{formError}</span>
-            </div>
-          )}
-
-          <div className="flex justify-end">
+          {/* Botón de Acción */}
+          {!profile.linkedinVerified ? (
             <button
               type="button"
-              onClick={handleAddPost}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A66C2] px-3.5 py-2 text-xs font-bold text-white transition-all hover:bg-[#004182]"
+              onClick={handleConnectLinkedIn}
+              disabled={isConnecting}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0A66C2] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#004182] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800]"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Añadir a mi Perfil</span>
+              <Linkedin className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {isConnecting ? 'Redirigiendo a LinkedIn...' : 'Conectar con LinkedIn'}
+              </span>
             </button>
-          </div>
+          ) : (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleConnectLinkedIn}
+                disabled={isConnecting}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-theme bg-theme-elevated px-3 py-2 text-xs font-bold text-theme-primary transition hover:border-[#0A66C2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800]"
+                title="Volver a importar foto, nombre y correo desde LinkedIn"
+              >
+                <RefreshCw
+                  className="h-3.5 w-3.5 shrink-0 text-[#0A66C2] dark:text-[#60A5FA]"
+                  aria-hidden="true"
+                />
+                <span>Re-sincronizar</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnectLinkedIn}
+                className="rounded-xl px-3 py-2 text-xs font-bold text-theme-secondary transition-colors hover:text-red-600 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800]"
+              >
+                Desvincular
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Lista de Publicaciones Agregadas */}
-        {posts.length > 0 && (
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {posts.map((post) => (
-              <LinkedInPostCard
-                key={post.id}
-                post={post}
-                isEditable={true}
-                onDelete={handleDeletePost}
-              />
-            ))}
+        {/* Banner de Configuración OAuth (solo en entorno local de desarrollo si faltan claves) */}
+        {isDevEnv && configStatus && !isOAuthConfigured && (
+          <div className="space-y-2.5 rounded-xl border border-[#FFB800]/30 bg-[#FFB800]/10 p-3.5 text-xs">
+            <div className="flex items-start gap-2 font-bold text-theme-primary">
+              <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#FFB800]" aria-hidden="true" />
+              <span>Configuración pendiente de LinkedIn Developer Portal</span>
+            </div>
+            <p className="leading-relaxed text-theme-secondary">
+              Configura{' '}
+              <code className="rounded bg-theme-elevated px-1.5 py-0.5 font-mono text-[11px] text-theme-primary">
+                LINKEDIN_CLIENT_ID
+              </code>{' '}
+              y{' '}
+              <code className="rounded bg-theme-elevated px-1.5 py-0.5 font-mono text-[11px] text-theme-primary">
+                LINKEDIN_CLIENT_SECRET
+              </code>{' '}
+              en <code className="font-mono text-[11px]">.env.local</code> y registra esta Redirect URL:
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <code className="flex-1 truncate rounded-xl border border-theme bg-theme-surface px-3 py-2 font-mono text-[11px] text-theme-primary">
+                {configStatus.redirectUri}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyRedirectUri}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-theme bg-theme-surface px-3 py-2 text-[11px] font-bold text-theme-primary hover:border-[#FFB800] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800]"
+              >
+                {copiedRedirect ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                    <span>Copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copiar</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Resumen de Datos Reales Importados desde LinkedIn OpenID Connect */}
+        {profile.linkedinVerified && (
+          <div className="space-y-3 rounded-xl border border-theme bg-theme-surface p-3.5 sm:p-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {profile.linkedinAvatarUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={profile.linkedinAvatarUrl}
+                  alt={profile.linkedinName || 'Foto de Perfil de LinkedIn'}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 shrink-0 rounded-xl border-2 border-[#0A66C2] object-cover shadow-sm"
+                />
+              ) : (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-[#0A66C2]/40 bg-[#0A66C2]/10 text-[#0A66C2] dark:text-[#60A5FA]">
+                  <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-1.5 text-sm font-black text-theme-primary">
+                  <UserCheck
+                    className="h-4 w-4 shrink-0 text-[#0A66C2] dark:text-[#60A5FA]"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {profile.linkedinName || profile.fullName}
+                  </span>
+                </div>
+
+                {profile.linkedinEmail && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-theme-secondary">
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="break-all sm:truncate">{profile.linkedinEmail}</span>
+                    </span>
+                    {profile.linkedinEmailVerified ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        Email verificado
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-400">
+                        Email sin verificar
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Fila dedicada de acciones de sincronización para evitar truncados */}
+            {(profile.linkedinAvatarUrl ||
+              (profile.linkedinName && profile.linkedinName !== profile.fullName)) && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-theme pt-3">
+                {profile.linkedinAvatarUrl && (
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(profile.linkedinSyncAvatar)}
+                    onClick={handleToggleSyncAvatar}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800] ${
+                      profile.linkedinSyncAvatar
+                        ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                        : 'border border-theme bg-theme-elevated text-theme-primary hover:border-[#0A66C2]'
+                    }`}
+                  >
+                    {profile.linkedinSyncAvatar && (
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {profile.linkedinSyncAvatar ? 'Foto en Credencial' : 'Usar esta foto'}
+                    </span>
+                  </button>
+                )}
+
+                {profile.linkedinName && profile.linkedinName !== profile.fullName && (
+                  <button
+                    type="button"
+                    onClick={handleApplyLinkedInName}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-theme bg-theme-elevated px-3.5 py-2 text-xs font-bold text-theme-primary transition hover:border-[#0A66C2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800]"
+                  >
+                    <span>Usar este nombre</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

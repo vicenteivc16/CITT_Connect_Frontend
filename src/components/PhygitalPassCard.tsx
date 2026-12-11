@@ -141,7 +141,7 @@ export function PhygitalPassCard({
             <button
               type="button"
               onClick={() => setShowQRSide((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFB800] px-3.5 py-2 text-xs font-bold text-[#1A1A1A] transition hover:bg-[#ffc633]"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#FFB800] px-3.5 py-2 text-xs font-bold text-[#1A1A1A] transition hover:bg-[#ffc633]"
             >
               {showQRSide ? (
                 <>
@@ -188,6 +188,7 @@ export function PhygitalPassCard({
                   <img
                     src={profile.avatarUrl}
                     alt={profile.fullName}
+                    referrerPolicy="no-referrer"
                     style={{ borderColor: school.primaryHex }}
                     className="h-24 w-24 shrink-0 rounded-2xl border-2 object-cover"
                   />
@@ -386,10 +387,11 @@ export function PhygitalPassCard({
                       </button>
                       <button
                         type="button"
+                        aria-label="Rechazar solicitud"
                         onClick={() => rejectOrCancelConnection(profile.id)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-theme bg-theme-surface px-2.5 py-3 text-sm font-bold text-theme-secondary transition hover:text-red-500"
+                        className="inline-flex items-center gap-1 rounded-xl border border-theme bg-theme-surface px-2.5 py-3 text-sm font-bold text-theme-secondary transition hover:text-red-600 dark:hover:text-red-400"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
                   ) : (
@@ -418,7 +420,7 @@ export function PhygitalPassCard({
                 <button
                   type="button"
                   onClick={() => setShowQRSide(true)}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1A1A1A] px-4 py-3 text-sm font-bold text-[#FFFFFF] transition hover:bg-[#333333]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-transparent bg-[#1A1A1A] px-4 py-3 text-sm font-bold text-[#FFFFFF] transition hover:bg-[#333333] dark:border-theme-strong dark:bg-theme-elevated dark:hover:border-[#FFB800]"
                 >
                   <QrCode className="h-4 w-4 text-[#FFB800]" />
                   <span>Código QR</span>

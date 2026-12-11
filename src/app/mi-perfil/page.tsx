@@ -34,6 +34,7 @@ function MyProfilePageContent() {
   const {
     activeUser,
     isAuthenticated,
+    isProfilesLoaded,
     updateActiveUserProfile,
     activities,
     unenrollFromActivity,
@@ -197,20 +198,26 @@ function MyProfilePageContent() {
 
       {/* Tab 2: Editar Credencial & Perfil */}
       {activeTab === 'editar' && (
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <ProfileEditForm
-              initialProfile={activeUser}
-              onSaveProfile={updateActiveUserProfile}
-              onProfileStateChange={setPreviewProfile}
+        activeUser.id === 'guest' && !isProfilesLoaded ? (
+          <div className="flex min-h-[40vh] items-center justify-center rounded-3xl border border-theme bg-theme-surface p-8 shadow-theme-card">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#FFB800] border-t-transparent" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <ProfileEditForm
+                initialProfile={activeUser}
+                onSaveProfile={updateActiveUserProfile}
+                onProfileStateChange={setPreviewProfile}
+              />
+            </div>
+
+            <ProfilePassLivePreview
+              profile={previewProfile}
+              previewInQrMode={previewInQrMode}
             />
           </div>
-
-          <ProfilePassLivePreview
-            profile={previewProfile}
-            previewInQrMode={previewInQrMode}
-          />
-        </div>
+        )
       )}
 
       {/* Tab 3: Pase Digital NFC Interactivo */}

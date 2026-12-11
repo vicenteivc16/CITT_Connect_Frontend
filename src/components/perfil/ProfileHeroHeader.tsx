@@ -78,6 +78,7 @@ export function ProfileHeroHeader({
         <img
           src={bannerImage}
           alt={`Banner de portada de ${member.fullName}`}
+          referrerPolicy="no-referrer"
           onError={(e) => {
             e.currentTarget.src = '/assets/citt-hero-lobby.webp';
           }}
@@ -115,6 +116,7 @@ export function ProfileHeroHeader({
               <img
                 src={member.avatarUrl}
                 alt={member.fullName}
+                referrerPolicy="no-referrer"
                 style={{ borderColor: school.primaryHex }}
                 className="h-28 w-28 rounded-3xl border-4 bg-theme-surface object-cover shadow-theme-card sm:h-32 sm:w-32"
               />
@@ -203,7 +205,7 @@ export function ProfileHeroHeader({
               <Dialog.Trigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#1A1A1A] px-4 py-2.5 text-xs font-bold text-[#FFFFFF] transition hover:bg-[#333333] sm:text-sm"
+                  className="inline-flex items-center gap-2 rounded-xl border border-transparent bg-[#1A1A1A] px-4 py-2.5 text-xs font-bold text-[#FFFFFF] transition hover:bg-[#333333] dark:border-theme-strong dark:bg-theme-elevated dark:hover:border-[#FFB800] sm:text-sm"
                 >
                   <QrCode className="h-4 w-4 text-[#FFB800]" />
                   <span>Pase QR Phygital</span>
@@ -213,6 +215,9 @@ export function ProfileHeroHeader({
               <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm" />
                 <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[92vh] w-[94vw] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl focus:outline-none">
+                  <Dialog.Description className="sr-only">
+                    Credencial digital Phygital y código QR escaneable de {member.fullName}.
+                  </Dialog.Description>
                   <div className="mb-2.5 flex items-center justify-between px-1">
                     <Dialog.Title className="text-sm font-bold text-white">
                       Pase Phygital & Código QR ({member.fullName})

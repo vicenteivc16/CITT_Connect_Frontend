@@ -56,6 +56,10 @@ const config: Config = {
       boxShadow: {
         'theme-card': 'var(--citt-shadow-card)',
       },
+      borderColor: {
+        theme: 'var(--citt-border)',
+        'theme-strong': 'var(--citt-border-strong)',
+      },
       fontFamily: {
         sans: ['var(--font-lato)', 'sans-serif'],
         serif: ['var(--font-merriweather)', 'serif'],

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   ActivityPublicQuestion,
   ActivityStatus,
@@ -54,6 +54,7 @@ interface CittNetworkContextValue {
   posts: CittFeedPost[];
   activeUser: CittMemberProfile;
   isAuthenticated: boolean;
+  isProfilesLoaded: boolean;
   theme: ThemeMode;
   themeTokens: CittThemeTokens;
   setThemeMode: (mode: ThemeMode) => void;
@@ -159,6 +160,8 @@ export function CittNetworkProvider({
   const [posts, setPosts] = useState<CittFeedPost[]>(INITIAL_POSTS);
   const [activeUsername, setActiveUsername] = useState<string | null>(null);
   const isAuthenticated = Boolean(activeUsername);
+  const [isProfilesLoaded, setIsProfilesLoaded] = useState<boolean>(false);
+  const locallyMutatedUsernamesRef = useRef<Set<string>>(new Set());
   const [theme, setTheme] = useState<ThemeMode>('light');
   const [connectionRequests, setConnectionRequests] = useState<
     ConnectionRequest[]
@@ -258,23 +261,38 @@ export function CittNetworkProvider({
               const localMatch = localList.find(
                 (lp) => lp.id === sp.id || lp.username === sp.username
               );
-              if (localMatch) {
+              if (!localMatch) return sp;
+
+              // Si el usuario ya mutó su perfil localmente en esta sesión (ej. retorno OAuth LinkedIn)
+              // antes de que terminara el GET inicial, preservar la mutación local más reciente.
+              if (locallyMutatedUsernamesRef.current.has(sp.username)) {
                 return {
                   ...sp,
                   ...localMatch,
-                  linkedinUrl: sp.linkedinUrl || localMatch.linkedinUrl,
-                  linkedinVerified: sp.linkedinVerified ?? localMatch.linkedinVerified,
-                  linkedinId: sp.linkedinId || localMatch.linkedinId,
-                  linkedinAvatarUrl: sp.linkedinAvatarUrl || localMatch.linkedinAvatarUrl,
-                  linkedinHeadline: sp.linkedinHeadline || localMatch.linkedinHeadline,
-                  linkedinPosts:
-                    sp.linkedinPosts && sp.linkedinPosts.length > 0
-                      ? sp.linkedinPosts
-                      : localMatch.linkedinPosts || [],
                   id: sp.id || localMatch.id,
                 };
               }
-              return sp;
+
+              // Por defecto Supabase es fuente autoritativa (no resucitar datos borrados de caché local).
+              // Excepción controlada: si la BD remota aún no tiene la migración 013 mientras sigue verificado.
+              const missingMig013 =
+                sp.linkedinVerified &&
+                sp.linkedinName === undefined &&
+                sp.linkedinEmail === undefined &&
+                sp.linkedinEmailVerified === undefined;
+
+              return {
+                ...localMatch,
+                ...sp,
+                ...(missingMig013
+                  ? {
+                      linkedinName: localMatch.linkedinName,
+                      linkedinEmail: localMatch.linkedinEmail,
+                      linkedinEmailVerified: localMatch.linkedinEmailVerified,
+                    }
+                  : {}),
+                id: sp.id || localMatch.id,
+              };
             });
             localList.forEach((localP) => {
               if (!merged.some((mp) => mp.id === localP.id || mp.username === localP.username)) {
@@ -291,7 +309,10 @@ export function CittNetworkProvider({
           });
         }
       })
-      .catch((err) => console.warn('Supabase profiles sync fallback:', err));
+      .catch((err) => console.warn('Supabase profiles sync fallback:', err))
+      .finally(() => {
+        setIsProfilesLoaded(true);
+      });
 
     // Sincronizar sesión activa de Supabase Auth
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -540,6 +561,9 @@ export function CittNetworkProvider({
 
   const updateActiveUserProfile = (updated: CittMemberProfile) => {
     const oldUsername = activeUser.username;
+    locallyMutatedUsernamesRef.current.add(updated.username);
+    if (oldUsername) locallyMutatedUsernamesRef.current.add(oldUsername);
+
     setProfiles((prev) => {
       const exists = prev.some((p) => p.id === updated.id || p.username === updated.username);
       const next = exists
@@ -560,8 +584,12 @@ export function CittNetworkProvider({
       // ignore
     }
 
-    // Cascade update if username or fullName changed
-    if (oldUsername !== updated.username || activeUser.fullName !== updated.fullName) {
+    // Cascade update if username, fullName or avatarUrl changed
+    if (
+      oldUsername !== updated.username ||
+      activeUser.fullName !== updated.fullName ||
+      activeUser.avatarUrl !== updated.avatarUrl
+    ) {
       setProjects((prev) => {
         const next = prev.map((proj) => {
           if (proj.leadUsername === oldUsername) {
@@ -627,9 +655,11 @@ export function CittNetworkProvider({
     }
 
     // Persistir perfil editado en base de datos Supabase
-    updateSupabaseProfile(updated).catch((err) =>
-      console.warn('Supabase profile update sync:', err)
-    );
+    updateSupabaseProfile(updated).then((res) => {
+      if (!res.success) {
+        console.warn('Supabase profile update sync:', res.error);
+      }
+    });
   };
 
   const registerMember = (newProfile: CittMemberProfile) => {
@@ -1470,6 +1500,7 @@ export function CittNetworkProvider({
         answerActivityQuestion,
         activeUser,
         isAuthenticated,
+        isProfilesLoaded,
         theme,
         themeTokens,
         setThemeMode,

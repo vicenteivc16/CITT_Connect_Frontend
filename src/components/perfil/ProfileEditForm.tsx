@@ -53,28 +53,78 @@ export function ProfileEditForm({
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, []);
+
+  // Reset completo solo cuando cambia la cuenta editada
   useEffect(() => {
     setFormState(initialProfile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProfile.id, initialProfile.username]);
+
+  // Merge parcial de campos sincronizados desde LinkedIn sin pisar borradores locales (ej. bio)
+  useEffect(() => {
+    setFormState((prev) => {
+      if (prev.id !== initialProfile.id && prev.username !== initialProfile.username) {
+        return initialProfile;
+      }
+      return {
+        ...prev,
+        linkedinVerified: initialProfile.linkedinVerified,
+        linkedinId: initialProfile.linkedinId,
+        linkedinName: initialProfile.linkedinName,
+        linkedinEmail: initialProfile.linkedinEmail,
+        linkedinEmailVerified: initialProfile.linkedinEmailVerified,
+        linkedinAvatarUrl: initialProfile.linkedinAvatarUrl,
+        linkedinSyncAvatar: initialProfile.linkedinSyncAvatar,
+      };
+    });
   }, [
     initialProfile.id,
     initialProfile.username,
     initialProfile.linkedinVerified,
-    initialProfile.linkedinUrl,
-    initialProfile.linkedinHeadline,
+    initialProfile.linkedinId,
+    initialProfile.linkedinName,
+    initialProfile.linkedinEmail,
+    initialProfile.linkedinEmailVerified,
     initialProfile.linkedinAvatarUrl,
-    initialProfile.avatarUrl,
+    initialProfile.linkedinSyncAvatar,
   ]);
 
-  const handleInstantLinkedInSave = (patch: Partial<CittMemberProfile>) => {
-    const nextProfile: CittMemberProfile = {
-      ...formState,
-      ...patch,
-      linkedinUrl: patch.linkedinUrl !== undefined ? ensureHttpUrl(patch.linkedinUrl) : ensureHttpUrl(formState.linkedinUrl),
-    };
-    setFormState(nextProfile);
-    onSaveProfile(nextProfile);
+  const triggerSavedNotice = () => {
     setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2600);
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = setTimeout(() => setSavedNotice(false), 2600);
+  };
+
+  const handleInstantLinkedInSave = (patch: Partial<CittMemberProfile>) => {
+    const sanitizedLinkedinUrl =
+      patch.linkedinUrl !== undefined
+        ? ensureHttpUrl(patch.linkedinUrl)
+        : initialProfile.linkedinUrl;
+
+    // Persistir el patch sobre initialProfile (sin guardar borradores incompletos del resto del form)
+    const persistedProfile: CittMemberProfile = {
+      ...initialProfile,
+      ...patch,
+      linkedinUrl: sanitizedLinkedinUrl,
+    };
+
+    // Aplicar el mismo patch sobre formState preservando los borradores locales en edición
+    setFormState((prev) => ({
+      ...prev,
+      ...patch,
+      linkedinUrl:
+        patch.linkedinUrl !== undefined ? sanitizedLinkedinUrl : prev.linkedinUrl,
+    }));
+
+    onSaveProfile(persistedProfile);
+    triggerSavedNotice();
   };
 
   useEffect(() => {
@@ -173,6 +223,7 @@ export function ProfileEditForm({
             <img
               src={formState.avatarUrl || '/assets/citt-logo.webp'}
               alt={formState.fullName}
+              referrerPolicy="no-referrer"
               className="h-20 w-20 rounded-2xl border-2 border-[#FFB800] object-cover shadow-sm"
             />
             <button
@@ -206,8 +257,14 @@ export function ProfileEditForm({
               {formState.avatarUrl && (
                 <button
                   type="button"
-                  onClick={() => handleFieldChange('avatarUrl', undefined)}
-                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-theme-secondary hover:text-red-500"
+                  onClick={() =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      avatarUrl: undefined,
+                      linkedinSyncAvatar: false,
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-theme-secondary hover:text-red-600 dark:hover:text-red-400"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Restablecer</span>
@@ -479,10 +536,9 @@ export function ProfileEditForm({
         </div>
       </div>
 
-      {/* Integración y Actividad en LinkedIn */}
+      {/* Integración OAuth con LinkedIn */}
       <LinkedInSectionEditor
         profile={formState}
-        onChange={(updated) => setFormState((prev) => ({ ...prev, ...updated }))}
         onSaveInstant={handleInstantLinkedInSave}
       />
 
@@ -490,6 +546,7 @@ export function ProfileEditForm({
       <ProfileSocialLinksForm
         phone={formState.phoneOptional}
         linkedinUrl={formState.linkedinUrl}
+        linkedinVerified={formState.linkedinVerified}
         githubUrl={formState.githubUrl}
         portfolioUrl={formState.portfolioUrl}
         instagramUrl={formState.instagramUrl}
@@ -497,10 +554,14 @@ export function ProfileEditForm({
       />
 
       {/* Submit Action */}
-      <div className="flex items-center justify-between border-t border-theme pt-5">
+      <div className="flex flex-col gap-3 border-t border-theme pt-5 sm:flex-row sm:items-center sm:justify-between">
         {savedNotice ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#43B02A]">
-            <Check className="h-4 w-4" />
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400"
+          >
+            <Check className="h-4 w-4 shrink-0" />
             <span>Perfil y Código QR actualizados correctamente</span>
           </span>
         ) : (
@@ -511,9 +572,9 @@ export function ProfileEditForm({
 
         <button
           type="submit"
-          className="inline-flex items-center gap-2 rounded-xl bg-[#FFB800] px-5 py-3 text-sm font-bold text-[#1A1A1A] transition hover:bg-[#ffc633]"
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#FFB800] px-5 py-3 text-sm font-bold text-[#1A1A1A] transition hover:bg-[#ffc633] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB800] focus-visible:ring-offset-2"
         >
-          <Save className="h-4 w-4" />
+          <Save className="h-4 w-4 shrink-0" />
           <span>Guardar Cambios en mi Credencial</span>
         </button>
       </div>

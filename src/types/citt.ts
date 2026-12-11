@@ -63,6 +63,9 @@ export interface CittMemberProfile {
   schoolSlug: DuocSchoolSlug;
   linkedinUrl?: string;
   linkedinId?: string;
+  linkedinName?: string;
+  linkedinEmail?: string;
+  linkedinEmailVerified?: boolean;
   linkedinAvatarUrl?: string;
   linkedinHeadline?: string;
   linkedinSyncAvatar?: boolean;

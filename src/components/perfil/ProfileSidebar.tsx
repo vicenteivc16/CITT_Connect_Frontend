@@ -60,31 +60,77 @@ export function ProfileSidebar({
             <ArrowUpRight className="h-4 w-4 shrink-0 text-theme-secondary" />
           </a>
 
-          {member.linkedinUrl && (
-            <div className="py-3 first:pt-0">
-              <a
-                href={member.linkedinUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-between gap-3 text-xs font-bold text-theme-primary transition hover:text-[#0A66C2]"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Linkedin className="h-4 w-4 shrink-0 text-[#0A66C2]" />
-                  <span>Perfil en LinkedIn</span>
-                  {member.linkedinVerified && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold text-emerald-500">
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                      Verificado
+          {(member.linkedinVerified || member.linkedinUrl) && (
+            <div className="space-y-2 py-3 first:pt-0">
+              {member.linkedinUrl ? (
+                <a
+                  href={member.linkedinUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-3 text-xs font-bold text-theme-primary transition hover:text-[#0A66C2] dark:hover:text-[#60A5FA]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <Linkedin
+                      className="h-4 w-4 shrink-0 text-[#0A66C2] dark:text-[#60A5FA]"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">Perfil en LinkedIn</span>
+                    {member.linkedinVerified && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                        Conectado
+                      </span>
+                    )}
+                  </span>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-theme-secondary" aria-hidden="true" />
+                </a>
+              ) : (
+                <div className="flex items-center justify-between gap-3 text-xs font-bold text-theme-primary">
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <Linkedin
+                      className="h-4 w-4 shrink-0 text-[#0A66C2] dark:text-[#60A5FA]"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">Cuenta de LinkedIn</span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                      Conectado
                     </span>
-                  )}
-                </span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-theme-secondary" />
-              </a>
-              {member.linkedinHeadline && (
-                <p className="mt-1 pl-6 text-[11px] text-theme-secondary line-clamp-2">
-                  {member.linkedinHeadline}
-                </p>
+                  </span>
+                </div>
               )}
+
+              {member.linkedinVerified &&
+                (member.linkedinName || member.linkedinEmail || member.linkedinAvatarUrl) && (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-theme bg-theme-subtle p-2.5">
+                    {member.linkedinAvatarUrl && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={member.linkedinAvatarUrl}
+                        alt={member.linkedinName || member.fullName}
+                        referrerPolicy="no-referrer"
+                        className="h-8 w-8 shrink-0 rounded-full border border-[#0A66C2] object-cover"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      {member.linkedinName && (
+                        <p className="truncate text-[11px] font-bold text-theme-primary">
+                          {member.linkedinName}
+                        </p>
+                      )}
+                      {member.linkedinEmail && (
+                        <p className="flex items-center gap-1.5 truncate text-[10px] text-theme-secondary">
+                          <span className="truncate">{member.linkedinEmail}</span>
+                          {member.linkedinEmailVerified && (
+                            <span className="shrink-0 font-bold text-emerald-700 dark:text-emerald-400">
+                              · Verificado
+                            </span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
             </div>
           )}
 
